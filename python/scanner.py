@@ -6,8 +6,8 @@ Performance features:
   - Hash cache: computed hashes are stored in oc_ud_hash_cache and reused on
     subsequent scans as long as the file has not changed (checked via mtime).
     Re-scanning a 400 GB library after the first run only re-hashes new/changed files.
-  - BK-tree: replaces the O(n^2) pairwise comparison with an O(n log n)
-    nearest-neighbour search under Hamming distance.
+  - Vectorised grouping: numpy popcount over bit-packed hashes replaces the
+    O(n^2) pairwise comparison, with progress logging.
 """
 import os
 import time
@@ -25,6 +25,7 @@ try:
 except ImportError:
     pass
 import imagehash
+import numpy as np
 import db
 
 log = logging.getLogger('ud_scanner')
@@ -37,53 +38,56 @@ VIDEO_MIMES = {'video/mp4', 'video/avi', 'video/mkv', 'video/mov',
 
 
 # ---------------------------------------------------------------------------
-# BK-tree for O(n log n) similarity search under Hamming distance
+# Grouping: Hamming-distance search over bit-packed hashes (numpy)
 # ---------------------------------------------------------------------------
 
-class BKTree:
+_POPCOUNT8 = np.array([bin(i).count('1') for i in range(256)], dtype=np.uint8)
+
+
+def _pack_hashes(hashes):
+    """Bit-pack ImageHash objects into an (n, words) uint64 matrix (zero padded)."""
+    bits = np.array([h.hash.flatten() for h in hashes], dtype=bool)
+    packed = np.packbits(bits, axis=1)
+    pad = (-packed.shape[1]) % 8
+    if pad:
+        packed = np.pad(packed, ((0, 0), (0, pad)))
+    return np.ascontiguousarray(packed).view(np.uint64)
+
+
+def _hamming_to_all(packed, row):
+    """Hamming distance between packed[row] and every row of *packed*."""
+    x = np.bitwise_xor(packed, row)
+    if hasattr(np, 'bitwise_count'):                 # numpy >= 2.0
+        return np.bitwise_count(x).sum(axis=1, dtype=np.int32)
+    return _POPCOUNT8[x.view(np.uint8)].sum(axis=1, dtype=np.int32)
+
+
+def group_by_hamming(hashed, threshold, progress=None):
     """
-    BK-tree over perceptual hashes using Hamming distance as the metric.
-
-    Each node stores: [hash_val, [item, ...], {distance: child_node}]
-    Items with identical hashes share the same node (exact duplicates).
+    Greedy grouping in input order. *hashed* is [(ImageHash, item), ...].
+    Each unassigned entry collects every unassigned entry within *threshold*
+    bits (itself included); groups of two or more are returned.
+    Distance is symmetric, so an unassigned earlier entry can never be within
+    threshold of a later one, and only entries from the current one onwards
+    need to be compared.
     """
-
-    def __init__(self):
-        self._root = None
-
-    def add(self, hash_val, item):
-        if self._root is None:
-            self._root = [hash_val, [item], {}]
-            return
-        node = self._root
-        while True:
-            d = node[0] - hash_val          # Hamming distance (imagehash int)
-            if d == 0:
-                node[1].append(item)        # exact duplicate hash
-                return
-            children = node[2]
-            if d not in children:
-                children[d] = [hash_val, [item], {}]
-                return
-            node = children[d]
-
-    def search(self, hash_val, threshold):
-        """Return list of items whose hash is within *threshold* Hamming distance."""
-        if self._root is None:
-            return []
-        results = []
-        stack = [self._root]
-        while stack:
-            node = stack.pop()
-            d = node[0] - hash_val
-            if d <= threshold:
-                results.extend(node[1])
-            low  = d - threshold
-            high = d + threshold
-            for child_d, child in node[2].items():
-                if low <= child_d <= high:
-                    stack.append(child)
-        return results
+    n = len(hashed)
+    if n < 2:
+        return []
+    packed = _pack_hashes([h for h, _ in hashed])
+    used = np.zeros(n, dtype=bool)
+    groups = []
+    for i in range(n):
+        if progress and i and i % 2000 == 0:
+            progress(i, n, len(groups))
+        if used[i]:
+            continue
+        dist = _hamming_to_all(packed[i:], packed[i])
+        idx = np.flatnonzero((dist <= threshold) & ~used[i:]) + i
+        if len(idx) >= 2:
+            used[idx] = True
+            groups.append([hashed[j][1] for j in idx])
+    return groups
 
 
 # ---------------------------------------------------------------------------
@@ -285,13 +289,13 @@ def hash_video(disk_path, algo, hash_size):
 
 
 # ---------------------------------------------------------------------------
-# Core duplicate-finder  (BK-tree + hash cache)
+# Core duplicate-finder  (hash cache + vectorised grouping)
 # ---------------------------------------------------------------------------
 
 def find_duplicates(files: list, task_settings: dict) -> list:
     """
-    Hash every file (using the cache where possible), build a BK-tree, then
-    perform an O(n log n) nearest-neighbour search to group duplicates.
+    Hash every file (using the cache where possible), then group files whose
+    hashes are within the Hamming-distance threshold.
     """
     algo      = task_settings['hashing_algorithm']
     hash_size = task_settings['hash_size']
@@ -301,7 +305,6 @@ def find_duplicates(files: list, task_settings: dict) -> list:
 
     _ensure_cache_table()
 
-    tree       = BKTree()
     hashed     = []       # [(ImageHash, file_dict)]  — kept for iteration order
     total      = len(files)
     cache_hits = 0
@@ -330,7 +333,6 @@ def find_duplicates(files: list, task_settings: dict) -> list:
 
         if h is not None:
             hashed.append((h, f))
-            tree.add(h, f)
 
         # Update progress every 50 files
         if (i + 1) % 50 == 0 or i == total - 1:
@@ -342,22 +344,15 @@ def find_duplicates(files: list, task_settings: dict) -> list:
     pct = 100 * cache_hits / total if total else 0
     log.info('Hashing done — cache hits: %d/%d (%.0f%%)', cache_hits, total, pct)
 
-    # BK-tree grouping — O(n log n)
-    log.info('Building duplicate groups from %d hashed files via BK-tree...', len(hashed))
-    used   = set()   # fileids already assigned to a group
-    groups = []
+    log.info('Grouping %d hashed files (threshold=%d)...', len(hashed), threshold)
+    started = time.time()
 
-    for h, f in hashed:
-        fid = f['fileid']
-        if fid in used:
-            continue
-        neighbors = tree.search(h, threshold)
-        group = [n for n in neighbors if n['fileid'] not in used]
-        if len(group) >= 2:
-            groups.append(group)
-            for n in group:
-                used.add(n['fileid'])
+    def _progress(done, count, found):
+        log.info('Grouping: %d/%d files checked, %d groups so far (%.0fs)',
+                 done, count, found, time.time() - started)
 
+    groups = group_by_hamming(hashed, threshold, _progress)
+    log.info('Grouping finished in %.0fs', time.time() - started)
     log.info('Found %d duplicate groups', len(groups))
     return groups
 

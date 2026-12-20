@@ -82,6 +82,40 @@ class TaskController extends Controller {
     }
 
     /**
+     * True while the scanner process of a task really exists. Checks the command
+     * line so that a recycled PID (e.g. after a server restart) is not mistaken
+     * for the scanner.
+     */
+    private function scannerAlive(int $pid): bool {
+        if ($pid <= 0) return false;
+        if (!is_dir('/proc')) {
+            return function_exists('posix_kill') && @posix_kill($pid, 0);
+        }
+        $cmdline = @file_get_contents('/proc/' . $pid . '/cmdline');
+        return $cmdline !== false && strpos($cmdline, 'main.py') !== false;
+    }
+
+    /**
+     * A scan that was killed (server restart, OOM) never updates its own row and
+     * would show as running forever. Mark such a task as failed.
+     */
+    private function reapInterrupted(array $row): array {
+        $pid = (int)($row['py_pid'] ?? 0);
+        if ($pid > 0 && (int)($row['finished_time'] ?? 0) === 0 && !$this->scannerAlive($pid)) {
+            $msg = 'Scan interrupted (server restart or process killed). Start it again: files already hashed are cached.';
+            $now = time();
+            $this->db->execute(
+                'UPDATE oc_ud_tasks SET py_pid = 0, finished_time = ?, errors = ? WHERE id = ? AND py_pid = ? AND finished_time = 0',
+                [$now, $msg, $row['id'], $pid]
+            );
+            $row['py_pid'] = 0;
+            $row['finished_time'] = $now;
+            $row['errors'] = $msg;
+        }
+        return $row;
+    }
+
+    /**
      * @NoAdminRequired
      * @NoCSRFRequired
      */
@@ -90,6 +124,7 @@ class TaskController extends Controller {
             'SELECT * FROM oc_ud_tasks WHERE user_id = ? ORDER BY created_time DESC',
             [$this->uid()]
         );
+        $rows = array_map([$this, 'reapInterrupted'], $rows);
         return new JSONResponse(['tasks' => $rows]);
     }
 
@@ -170,7 +205,7 @@ class TaskController extends Controller {
             [$id, $this->uid()]
         );
         if (!$row) return new JSONResponse(['error' => 'Not found'], 404);
-        return new JSONResponse($row);
+        return new JSONResponse($this->reapInterrupted($row));
     }
 
     /**

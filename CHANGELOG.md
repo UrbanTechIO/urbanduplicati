@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.2 - 2026-12-20
+### Fixed
+- Scans no longer appear "Running" forever after the server restarts or the scanner is killed: such a task is now marked as interrupted with a clear message (already-hashed files are cached, so starting it again is quick)
+- The duplicate-grouping step no longer takes hours on large libraries: the BK-tree (weak pruning at high thresholds) is replaced by a vectorised numpy popcount search. Same groups, 33,500 files in about 30 seconds on a Raspberry Pi 5
+
+### Added
+- Progress lines in the scan log while grouping ("Grouping: N/M files checked, G groups so far")
+
 ## 1.2.1 - 2026-10-12
 ### Fixed
 - `info.xml` now validates against the Nextcloud App Store schema: removed the unsupported `<command>python3</command>` element (the dependency banner still checks for Python at runtime) and fixed the order of `<settings>` / `<navigations>`

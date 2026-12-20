@@ -16,7 +16,7 @@ Features:
 - Audit log with CSV export
 - Side-by-side thumbnail preview
   ]]></description>
-  <version>1.2.1</version>
+  <version>1.2.2</version>
   <licence>agpl</licence>
   <author homepage="https://github.com/UrbanTechIO">UrbanTechIO</author>
   <namespace>UrbanDuplicati</namespace>
