@@ -9,6 +9,8 @@ use OCP\IRequest;
 use OCP\IUserSession;
 
 class TaskController extends Controller {
+    // The SIGTERM constant comes from the pcntl extension, which PHP-FPM and mod_php do not load.
+    private const SIGTERM = 15;
     private Db $db;
     private IUserSession $userSession;
     private IRootFolder $rootFolder;
@@ -183,7 +185,7 @@ class TaskController extends Controller {
         );
         if (!$row) return new JSONResponse(['error' => 'Not found'], 404);
         $pid = (int)$row['py_pid'];
-        if ($pid > 0) posix_kill($pid, SIGTERM);
+        if ($pid > 0) posix_kill($pid, self::SIGTERM);
         $this->db->execute('DELETE FROM oc_ud_group_files WHERE task_id = ?', [$id]);
         $this->db->execute('DELETE FROM oc_ud_groups WHERE task_id = ?', [$id]);
         $this->db->execute('DELETE FROM oc_ud_tasks WHERE id = ?', [$id]);
@@ -200,7 +202,7 @@ class TaskController extends Controller {
         );
         if (!$row) return new JSONResponse(['error' => 'Not found'], 404);
         $pid = (int)$row['py_pid'];
-        if ($pid > 0) posix_kill($pid, SIGTERM);
+        if ($pid > 0) posix_kill($pid, self::SIGTERM);
         $this->db->execute(
             'UPDATE oc_ud_tasks SET py_pid = 0, finished_time = ?, errors = ? WHERE id = ?',
             [time(), 'stopped by user', $id]
