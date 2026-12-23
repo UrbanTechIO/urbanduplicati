@@ -60,18 +60,60 @@ def get_app_value(app, key, default=''):
     except Exception:
         return default
 
+
+# Where MariaDB/MySQL packages put the server socket. PHP finds the socket
+# through pdo_mysql.default_socket, which Python cannot read.
+_DEFAULT_SOCKETS = (
+    '/run/mysqld/mysqld.sock',
+    '/var/run/mysqld/mysqld.sock',
+    '/var/lib/mysql/mysql.sock',
+    '/tmp/mysql.sock',
+)
+
+
+def _connect_target(dbhost):
+    """
+    Translate Nextcloud's 'dbhost' into PyMySQL connect arguments, the same
+    way Nextcloud does (ConnectionFactory::splitHostFromPortAndSocket):
+
+      'db'                        -> TCP db:3306
+      'db:3307'                   -> TCP db:3307
+      'localhost:/path/to.sock'   -> Unix socket /path/to.sock
+      'localhost'                 -> the server's default Unix socket
+
+    PHP treats a bare 'localhost' as "use the Unix socket", PyMySQL treats it
+    as TCP to 127.0.0.1. A server that only has a user@localhost account and
+    runs with skip_name_resolve then refuses the TCP login with error 1130.
+
+    Returns (kwargs, guessed). guessed is True when the socket path comes
+    from _DEFAULT_SOCKETS and not from config.php.
+    """
+    host, port, socket = dbhost, 3306, None
+    m = re.match(r'^(.*):([^\]:]+)$', dbhost)
+    if m:
+        host = m.group(1) or 'localhost'
+        if m.group(2).isdigit():
+            port = int(m.group(2))
+        else:
+            socket = m.group(2)
+        return _target_kwargs(host, port, socket), False
+
+    if host == 'localhost':
+        socket = next((s for s in _DEFAULT_SOCKETS if os.path.exists(s)), None)
+    return _target_kwargs(host, port, socket), socket is not None
+
+
+def _target_kwargs(host, port, socket):
+    if socket:
+        return {'unix_socket': socket}
+    return {'host': host, 'port': port}
+
+
 def get_connection():
     global _conn
     if _conn is None or not _conn.open:
         cfg = get_config()
-        host = cfg['host']
-        port = 3306
-        if ':' in host:
-            host, port = host.rsplit(':', 1)
-            port = int(port)
-        _conn = pymysql.connect(
-            host=host,
-            port=port,
+        common = dict(
             user=cfg['user'],
             password=cfg['passwd'],
             database=cfg['db'],
@@ -79,6 +121,14 @@ def get_connection():
             cursorclass=pymysql.cursors.DictCursor,
             autocommit=True,
         )
+        target, guessed = _connect_target(cfg['host'])
+        try:
+            _conn = pymysql.connect(**target, **common)
+        except pymysql.err.OperationalError:
+            if not guessed:
+                raise
+            # The guessed socket did not work: connect over TCP as before.
+            _conn = pymysql.connect(host='localhost', port=3306, **common)
     return _conn
 
 
