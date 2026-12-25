@@ -1,10 +1,8 @@
 """
-db.py — reads Nextcloud config.php and provides a MySQL connection.
+db.py — reads Nextcloud config.php and connects to MySQL/MariaDB or PostgreSQL.
 """
 import os
 import re
-import pymysql
-import pymysql.cursors
 
 _conn = None
 _config = None
@@ -28,7 +26,11 @@ def _parse_config():
             return m.group(1)
         return None
 
+    dbtype = get_value('dbtype') or 'mysql'
+
     return {
+        'dbtype':   dbtype,
+        'port':     get_value('dbport') or '',
         'host':     get_value('dbhost') or 'localhost',
         'db':       get_value('dbname') or 'nextcloud',
         'user':     get_value('dbuser') or 'nextcloud',
@@ -60,25 +62,76 @@ def get_app_value(app, key, default=''):
     except Exception:
         return default
 
+def dbtype():
+    return get_config()['dbtype']
+
+
+def _split_host(cfg):
+    """
+    Return (host, port, unix_socket) from Nextcloud's dbhost, which may be
+    'host', 'host:port', 'host:/path/to/socket' or '/path/to/socket'.
+    """
+    host, port, sock = cfg['host'], cfg['port'], None
+    if host.startswith('/'):
+        host, sock = 'localhost', host
+    elif host.count(':') == 1 or host.startswith('['):
+        head, _, tail = host.rpartition(':')
+        if tail.isdigit():
+            host, port = head, tail
+        elif tail.startswith('/'):
+            host, sock = head, tail
+    return host.strip('[]'), int(port) if str(port).isdigit() else None, sock
+
+
+def _connect_mysql(cfg):
+    import pymysql
+    import pymysql.cursors
+
+    host, port, sock = _split_host(cfg)
+    kwargs = {'unix_socket': sock} if sock else {'host': host, 'port': port or 3306}
+    return pymysql.connect(
+        user=cfg['user'],
+        password=cfg['passwd'],
+        database=cfg['db'],
+        charset='utf8mb4',
+        cursorclass=pymysql.cursors.DictCursor,
+        autocommit=True,
+        **kwargs,
+    )
+
+
+def _connect_pgsql(cfg):
+    """Connect with psycopg (v3) if installed, otherwise psycopg2."""
+    host, port, sock = _split_host(cfg)
+    if sock:
+        # libpq wants the socket *directory*, not the socket file
+        host = os.path.dirname(sock) if '.s.PGSQL.' in sock else sock
+    params = {'host': host, 'user': cfg['user'], 'password': cfg['passwd'], 'dbname': cfg['db']}
+    if port:
+        params['port'] = port
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError:
+        import psycopg2
+        import psycopg2.extras
+        conn = psycopg2.connect(cursor_factory=psycopg2.extras.RealDictCursor, **params)
+        conn.autocommit = True
+        return conn
+    return psycopg.connect(row_factory=dict_row, autocommit=True, **params)
+
+
 def get_connection():
     global _conn
-    if _conn is None or not _conn.open:
+    # pymysql exposes .open; psycopg and psycopg2 expose .closed
+    if _conn is None or getattr(_conn, 'closed', False) or not getattr(_conn, 'open', True):
         cfg = get_config()
-        host = cfg['host']
-        port = 3306
-        if ':' in host:
-            host, port = host.rsplit(':', 1)
-            port = int(port)
-        _conn = pymysql.connect(
-            host=host,
-            port=port,
-            user=cfg['user'],
-            password=cfg['passwd'],
-            database=cfg['db'],
-            charset='utf8mb4',
-            cursorclass=pymysql.cursors.DictCursor,
-            autocommit=True,
-        )
+        if cfg['dbtype'] == 'pgsql':
+            _conn = _connect_pgsql(cfg)
+        elif cfg['dbtype'] == 'mysql':
+            _conn = _connect_mysql(cfg)
+        else:
+            raise RuntimeError('Unsupported database type: %s (MySQL/MariaDB or PostgreSQL required)' % cfg['dbtype'])
     return _conn
 
 
@@ -104,7 +157,7 @@ def execute(sql, params=()):
 def lastinsertid():
     conn = get_connection()
     with conn.cursor() as cur:
-        cur.execute('SELECT LAST_INSERT_ID() as id')
+        cur.execute('SELECT LASTVAL() AS id' if dbtype() == 'pgsql' else 'SELECT LAST_INSERT_ID() AS id')
         return cur.fetchone()['id']
 
 

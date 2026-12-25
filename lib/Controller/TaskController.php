@@ -105,7 +105,7 @@ class TaskController extends Controller {
             $msg = 'Scan interrupted (server restart or process killed). Start it again: files already hashed are cached.';
             $now = time();
             $this->db->execute(
-                'UPDATE oc_ud_tasks SET py_pid = 0, finished_time = ?, errors = ? WHERE id = ? AND py_pid = ? AND finished_time = 0',
+                'UPDATE oc_ud_tasks SET py_pid = 0, finished_time = ?, errors = ? WHERE id = ? AND py_pid = ? AND (finished_time IS NULL OR finished_time = 0)',
                 [$now, $msg, $row['id'], $pid]
             );
             $row['py_pid'] = 0;
@@ -184,8 +184,9 @@ class TaskController extends Controller {
         $logFile = $logDir . '/' . date('d-m-Y_H-i-s') . '_task' . $taskId . '.log';
 
         $cmd = sprintf(
-            'SERVER_ROOT=%s UD_LOGLEVEL=INFO nohup /usr/bin/python3 %s/python/main.py -t %d > %s 2>&1 &',
+            'SERVER_ROOT=%s UD_LOGLEVEL=INFO nohup %s %s/python/main.py -t %d > %s 2>&1 &',
             escapeshellarg($serverRoot),
+            escapeshellarg(\OCA\UrbanDuplicati\Service\DependencyChecker::pythonPath()),
             escapeshellarg($appDir),
             $taskId,
             escapeshellarg($logFile)

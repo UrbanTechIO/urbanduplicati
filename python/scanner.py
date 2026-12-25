@@ -129,11 +129,15 @@ def _get_cached_hash(fileid, mtime, algo, hash_size):
 def _store_cached_hash(fileid, mtime, algo, hash_size, h):
     """Upsert a hash into the cache."""
     try:
+        if db.dbtype() == 'pgsql':
+            on_conflict = 'ON CONFLICT (fileid, hash_algo, hash_size) DO UPDATE SET'
+        else:
+            on_conflict = 'ON DUPLICATE KEY UPDATE'
         db.execute(
             '''INSERT INTO oc_ud_hash_cache
                    (fileid, mtime, hash_algo, hash_size, hash_value)
                VALUES (%s, %s, %s, %s, %s)
-               ON DUPLICATE KEY UPDATE mtime=%s, hash_value=%s''',
+               ''' + on_conflict + ' mtime=%s, hash_value=%s',
             (fileid, mtime, algo, hash_size, str(h), mtime, str(h))
         )
     except Exception as e:

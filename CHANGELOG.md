@@ -1,11 +1,14 @@
 # Changelog
 
-## 1.2.2 - 2026-12-20
+## 1.2.2 - 2026-12-25
 ### Fixed
+- Scans failing on PostgreSQL (e.g. Nextcloud AIO): the scanner now connects with psycopg/psycopg2 when `dbtype` is `pgsql` and uses PostgreSQL upsert syntax ([#14](https://github.com/UrbanTechIO/urbanduplicati/issues/14), reported by @szafar)
+- The dependency check asks for the driver matching your database instead of always PyMySQL
 - Scans no longer appear "Running" forever after the server restarts or the scanner is killed: such a task is now marked as interrupted with a clear message (already-hashed files are cached, so starting it again is quick)
 - The duplicate-grouping step no longer takes hours on large libraries: the BK-tree (weak pruning at high thresholds) is replaced by a vectorised numpy popcount search. Same groups, 33,500 files in about 30 seconds on a Raspberry Pi 5
 
 ### Added
+- `urbanduplicati.python_path` system setting to use a virtual environment's Python
 - Progress lines in the scan log while grouping ("Grouping: N/M files checked, G groups so far")
 
 ## 1.2.1 - 2026-10-12

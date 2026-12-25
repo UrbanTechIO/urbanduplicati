@@ -3,3 +3,4 @@ imagehash
 PyMySQL
 numpy
 pillow-heif
+psycopg[binary]

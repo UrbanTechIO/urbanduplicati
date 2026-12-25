@@ -25,10 +25,12 @@ The Nextcloud App Store installs only the app itself. The scanner is a Python sc
 | Component | Needed | Link |
 |-----------|--------|------|
 | Nextcloud 25+ | required | |
-| Python 3 (`/usr/bin/python3`) | required | https://www.python.org/downloads/ |
+| MySQL/MariaDB or PostgreSQL (SQLite is not supported) | required | |
+| Python 3 (`/usr/bin/python3`, configurable) | required | https://www.python.org/downloads/ |
 | Pillow | required | https://pypi.org/project/pillow/ |
 | NumPy | required | https://pypi.org/project/numpy/ |
-| PyMySQL | required | https://pypi.org/project/PyMySQL/ |
+| PyMySQL | required with MySQL/MariaDB | https://pypi.org/project/PyMySQL/ |
+| psycopg or psycopg2 | required with PostgreSQL | https://pypi.org/project/psycopg/ |
 | ImageHash | required | https://pypi.org/project/ImageHash/ |
 | pillow-heif | optional (HEIC/HEIF photos) | https://pypi.org/project/pillow-heif/ |
 | FFmpeg | optional (video scanning) | https://ffmpeg.org/download.html |
@@ -38,6 +40,19 @@ On Debian/Ubuntu:
 ```bash
 apt-get update && apt-get install -y python3-pip python3-pil python3-numpy python3-pymysql ffmpeg
 python3 -m pip install --break-system-packages imagehash pillow-heif
+```
+
+On PostgreSQL install `python3-psycopg2` instead of `python3-pymysql`.
+
+### Own Python environment (e.g. Nextcloud AIO)
+
+A virtual environment in a persistent folder (not inside the app folder, which app updates replace) can be used instead of
+the system Python. Inside the Nextcloud container:
+
+```bash
+python3 -m venv /path/to/persistent/dupli-venv
+/path/to/persistent/dupli-venv/bin/pip install Pillow numpy imagehash pillow-heif "psycopg[binary]" PyMySQL
+occ config:system:set urbanduplicati.python_path --value=/path/to/persistent/dupli-venv/bin/python
 ```
 
 Dupli checks these itself: if something required is missing, a banner at the top of the app names it, links to it and
