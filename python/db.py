@@ -83,21 +83,44 @@ def _split_host(cfg):
     return host.strip('[]'), int(port) if str(port).isdigit() else None, sock
 
 
+# Where MariaDB/MySQL packages put the server socket. PHP finds the socket
+# through pdo_mysql.default_socket, which Python cannot read.
+_DEFAULT_SOCKETS = (
+    '/run/mysqld/mysqld.sock',
+    '/var/run/mysqld/mysqld.sock',
+    '/var/lib/mysql/mysql.sock',
+    '/tmp/mysql.sock',
+)
+
+
 def _connect_mysql(cfg):
     import pymysql
     import pymysql.cursors
 
     host, port, sock = _split_host(cfg)
-    kwargs = {'unix_socket': sock} if sock else {'host': host, 'port': port or 3306}
-    return pymysql.connect(
+    common = dict(
         user=cfg['user'],
         password=cfg['passwd'],
         database=cfg['db'],
         charset='utf8mb4',
         cursorclass=pymysql.cursors.DictCursor,
         autocommit=True,
-        **kwargs,
     )
+    if sock:
+        return pymysql.connect(unix_socket=sock, **common)
+
+    # PHP treats a bare 'localhost' as "use the Unix socket", PyMySQL treats it
+    # as TCP to 127.0.0.1. A server that only has a user@localhost account and
+    # runs with skip_name_resolve then refuses the TCP login with error 1130.
+    if host == 'localhost' and port is None:
+        guessed = next((s for s in _DEFAULT_SOCKETS if os.path.exists(s)), None)
+        if guessed:
+            try:
+                return pymysql.connect(unix_socket=guessed, **common)
+            except pymysql.err.OperationalError:
+                pass  # the guessed socket did not work: use TCP as before
+
+    return pymysql.connect(host=host, port=port or 3306, **common)
 
 
 def _connect_pgsql(cfg):

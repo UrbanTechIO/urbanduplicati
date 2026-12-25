@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.3 - 2026-12-25
+### Fixed
+- Scans failing with error 1130 when `dbhost` is `localhost`: the scanner now uses the Unix socket, like Nextcloud does ([#12](https://github.com/UrbanTechIO/urbanduplicati/pull/12), thanks @fcol95)
+- Stopping or deleting a scan failed under PHP-FPM / mod_php ([#13](https://github.com/UrbanTechIO/urbanduplicati/pull/13), thanks @fcol95)
+- Log no longer floods with `Notifier::prepare()` warnings ([#11](https://github.com/UrbanTechIO/urbanduplicati/pull/11), thanks @fcol95)
+- Layout of forms, tables, pagination and narrow screens; reloading an inner page no longer returns 404 ([#10](https://github.com/UrbanTechIO/urbanduplicati/pull/10), thanks @FiberJack)
+
 ## 1.2.2 - 2026-12-25
 ### Fixed
 - Scans failing on PostgreSQL (e.g. Nextcloud AIO): the scanner now connects with psycopg/psycopg2 when `dbtype` is `pgsql` and uses PostgreSQL upsert syntax ([#14](https://github.com/UrbanTechIO/urbanduplicati/issues/14), reported by @szafar)
