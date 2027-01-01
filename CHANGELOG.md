@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.4 - 2027-01-02
+### Fixed
+- Tables created by early releases now match the declared schema, so `occ db:schema:check` no longer reports Dupli. Existing rows are kept; no column is narrowed
+- Paths longer than 1024 characters no longer fail to save on those installs
+
 ## 1.2.3 - 2026-12-25
 ### Fixed
 - Scans failing with error 1130 when `dbhost` is `localhost`: the scanner now uses the Unix socket, like Nextcloud does ([#12](https://github.com/UrbanTechIO/urbanduplicati/pull/12), thanks @fcol95)
